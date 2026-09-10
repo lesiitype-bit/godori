@@ -26,7 +26,7 @@ export function createWorld(host:HTMLDivElement,onUpdate:(s:WorldSnapshot)=>void
   const onStorage=(event:StorageEvent)=>{if(event.key===sessionStorageKey||event.key===spatialStorageKey){lifeWritable=false;memoryWritable=false;lifeStorage='다른 탭이 생활 기록을 저장했습니다. 기록 충돌을 막기 위해 이 탭의 자동 저장을 멈췄습니다.';}};window.addEventListener('storage',onStorage);
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.22;host.appendChild(renderer.domElement);
   const camera=new THREE.PerspectiveCamera(42,1,.1,450);camera.position.set(15,26,20);
-  const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,15,0);controls.enableDamping=true;controls.dampingFactor=.08;controls.minDistance=5;controls.maxDistance=240;controls.maxPolarAngle=Math.PI*.48;controls.enablePan=true;
+  const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,15,0);controls.enableDamping=true;controls.dampingFactor=.08;controls.minDistance=5;controls.maxDistance=240;controls.maxPolarAngle=Math.PI*.48;controls.enablePan=true;controls.touches.ONE=THREE.TOUCH.PAN;controls.touches.TWO=THREE.TOUCH.DOLLY_ROTATE;
   controls.target.set(sim.player.position.x,sim.player.position.y,sim.player.position.z);camera.position.copy(controls.target).add(new THREE.Vector3(15,11,20));
   scene.add(new THREE.HemisphereLight(0xf5f4dc,0x809476,2.6));
   const sun=new THREE.DirectionalLight(0xffe3ab,3);sun.position.set(-18,40,15);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-32;sun.shadow.camera.right=32;sun.shadow.camera.top=32;sun.shadow.camera.bottom=-32;sun.shadow.camera.far=95;sun.shadow.normalBias=.035;scene.add(sun);
@@ -181,8 +181,7 @@ export function createWorld(host:HTMLDivElement,onUpdate:(s:WorldSnapshot)=>void
     const tail=new THREE.Group();tail.position.set(0,.57,-.39);body.add(tail);
     if(black){rod(tail,new THREE.Vector3(0,0,0),new THREE.Vector3(0,.3,-.44),.065,fur);rod(tail,new THREE.Vector3(0,.3,-.44),new THREE.Vector3(.11,.44,-.49),.06,fur);ball(tail,.11,.44,-.49,.061,.061,.061,fur);}
     else{ball(tail,0,.015,-.08,.14,.145,.19,fur);for(const z of [-.28,-.08,.12]){const stripe=box(body,0,.76,z,.41,.045,.072,0x9f602e);stripe.rotation.z=.1;}for(const x of [-.22,.22])for(const z of [-.2,.02])ball(body,x,.56,z,.044,.15,.043,0xa16632);}
-    const name=label(black?'고도리':'비도리',0,0,0,1.35,black?'#34443d':'#975e2b');
-    return {root,body,head,tail,legs,eyes,name};
+    return {root,body,head,tail,legs,eyes};
   }
   const cats={godori:makeCat('godori'),bidori:makeCat('bidori')};
   const person=new THREE.Group();scene.add(person);const personBody=new THREE.Group();person.add(personBody);
@@ -194,10 +193,21 @@ export function createWorld(host:HTMLDivElement,onUpdate:(s:WorldSnapshot)=>void
   const marker=new THREE.Mesh(new THREE.RingGeometry(.28,.34,32),new THREE.MeshBasicMaterial({color:0xfaf7d8,side:THREE.DoubleSide}));marker.rotation.x=-Math.PI/2;scene.add(marker);marker.visible=false;
   batchStaticBoxes(scene,new Set<THREE.Object3D>([...laundry,marker]));
   let follow:'player'|CatId|'overview'='player',frame=0,last=performance.now(),publish=0,saveAt=15,disposed=false;
-  let lastDown={x:0,y:0};const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
-  const down=(e:PointerEvent)=>{lastDown={x:e.clientX,y:e.clientY};};
-  const up=(e:PointerEvent)=>{if(Math.hypot(e.clientX-lastDown.x,e.clientY-lastDown.y)>6)return;const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObjects(scene.children,true).find(h=>!(h.object instanceof THREE.Sprite)&&h.object!==marker);if(hit?.object.userData.walkZone&&hit.object.userData.walkZone!=='neighbor'){const id=nearest(hit.point,hit.object.userData.walkZone);sim.move(id);follow='player';marker.position.set(graph[id].x,graph[id].y+.04,graph[id].z);marker.visible=true;}};
-  renderer.domElement.addEventListener('pointerdown',down);renderer.domElement.addEventListener('pointerup',up);
+  // Manual gestures keep the camera in place until an explicit follow action.
+  const stopFollowing=()=>{follow='overview';};
+  controls.addEventListener('start',stopFollowing);
+  const presses=new Map<number,{x:number;y:number}>();
+  let gestureMoved=false;
+  const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+  const down=(e:PointerEvent)=>{
+    if(presses.size===0)gestureMoved=false;
+    presses.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(presses.size>1)gestureMoved=true;
+  };
+  const move=(e:PointerEvent)=>{const start=presses.get(e.pointerId);if(start&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>6)gestureMoved=true;};
+  const cancel=(e:PointerEvent)=>{presses.delete(e.pointerId);gestureMoved=true;};
+  const up=(e:PointerEvent)=>{const start=presses.get(e.pointerId);presses.delete(e.pointerId);if(!start||gestureMoved||presses.size>0||e.button!==0||Math.hypot(e.clientX-start.x,e.clientY-start.y)>6)return;const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObjects(scene.children,true).find(h=>!(h.object instanceof THREE.Sprite)&&h.object!==marker);if(hit?.object.userData.walkZone&&hit.object.userData.walkZone!=='neighbor'){const id=nearest(hit.point,hit.object.userData.walkZone);sim.move(id);follow='player';marker.position.set(graph[id].x,graph[id].y+.04,graph[id].z);marker.visible=true;}};
+  renderer.domElement.addEventListener('pointerdown',down);renderer.domElement.addEventListener('pointerup',up);renderer.domElement.addEventListener('pointermove',move);renderer.domElement.addEventListener('pointercancel',cancel);
   const resize=()=>{const w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();};const observer=new ResizeObserver(resize);observer.observe(host);resize();
   function snapshot():WorldSnapshot{return {outcomes:{godori:sim.outcomes.count('godori'),bidori:sim.outcomes.count('bidori')},journal:sim.journal.slice(-24).reverse(),lifeStorage,place:sim.presence==='inside'?'집 안에 있는 동안':sim.presence==='school'?'학교에 있는 동안':sim.player.position.y>14?'옥상에서 보내는 오후':sim.player.position.y>1?'다섯 층, 함께 오르는 길':'학교에서 돌아오는 길',godori:sim.cats.godori.status,bidori:sim.cats.bidori.status,message:sim.message,sitting:sim.sitting,presence:sim.presence,positions:{godori:{...sim.cats.godori.position},bidori:{...sim.cats.bidori.position},player:{...sim.player.position}},experience:{godori:sim.memory.count('godori'),bidori:sim.memory.count('bidori')},learning:{godori:sim.learning.count('godori'),bidori:sim.learning.count('bidori'),latest:{...sim.learning.latest},storage:storageNote}};}
   function moveObject(object:THREE.Object3D,a:Actor){object.position.set(a.position.x,a.position.y,a.position.z);let d=a.facing-object.rotation.y;d=Math.atan2(Math.sin(d),Math.cos(d));object.rotation.y+=d*.12;}
@@ -221,7 +231,6 @@ export function createWorld(host:HTMLDivElement,onUpdate:(s:WorldSnapshot)=>void
         if(c.micro==='play'){m.body.position.y=Math.abs(Math.sin(t*4))*.13;m.head.rotation.x=-.15;m.legs[1].rotation.x=-.9;m.legs[3].rotation.x=-.5;}
         if(c.consuming){m.head.rotation.x=.9+Math.sin(t*7)*.06;m.head.rotation.y=0;m.body.position.y=-.06;}
       }
-      m.name.position.copy(m.root.position).add(new THREE.Vector3(0,1.55,0));
     }
     laundry.forEach((cloth,i)=>cloth.rotation.x=Math.sin(t*.9+i)*.06);
     if(follow!=='overview'){const target=follow==='player'?person.position:cats[follow].root.position;const desired=target.clone().add(new THREE.Vector3(0,.3,0));const delta=desired.sub(controls.target).multiplyScalar(Math.min(dt*2.5,1));controls.target.add(delta);camera.position.add(delta);}
@@ -246,7 +255,7 @@ export function createWorld(host:HTMLDivElement,onUpdate:(s:WorldSnapshot)=>void
     reset(mode){handUntil=0;sim.reset(mode);follow='player';const p=sim.player.position;controls.target.set(p.x,p.y,p.z);camera.position.set(p.x+15,p.y+11,p.z+20);marker.visible=false;onUpdate(snapshot());},
     overview(){follow='overview';controls.target.set(0,0,-2);camera.position.set(90,130,115);},
     focus(id){if(id==='shelter'){follow='overview';controls.target.set(shelter.x,shelter.y+.4,shelter.z);camera.position.copy(controls.target).add(new THREE.Vector3(2.6,1.8,4.5));return;}follow=id;const p=cats[id].root.position;controls.target.copy(p);camera.position.copy(p).add(new THREE.Vector3(5,4,6));},
-    dispose(){window.removeEventListener('storage',onStorage);saveMemory();document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener('pagehide',saveMemory);disposed=true;cancelAnimationFrame(frame);observer.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',down);renderer.domElement.removeEventListener('pointerup',up);scene.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose();if(o instanceof THREE.Sprite){o.material.map?.dispose();o.material.dispose();}});materials.forEach(m=>m.dispose());stoneTexture.dispose();stoneMaterial.dispose();blueGlass.dispose();(marker.material as THREE.Material).dispose();renderer.dispose();renderer.domElement.remove();lifecycle.abort();}
+    dispose(){window.removeEventListener('storage',onStorage);saveMemory();document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener('pagehide',saveMemory);disposed=true;cancelAnimationFrame(frame);observer.disconnect();controls.removeEventListener('start',stopFollowing);controls.dispose();renderer.domElement.removeEventListener('pointerdown',down);renderer.domElement.removeEventListener('pointerup',up);renderer.domElement.removeEventListener('pointermove',move);renderer.domElement.removeEventListener('pointercancel',cancel);scene.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose();if(o instanceof THREE.Sprite){o.material.map?.dispose();o.material.dispose();}});materials.forEach(m=>m.dispose());stoneTexture.dispose();stoneMaterial.dispose();blueGlass.dispose();(marker.material as THREE.Material).dispose();renderer.dispose();renderer.domElement.remove();lifecycle.abort();}
   };
   // Optional browser agent API, using the same actions as the visible controls.
   const lifecycle=new AbortController();
