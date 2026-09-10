@@ -168,19 +168,37 @@ export function createWorld(host:HTMLDivElement,onUpdate:(s:WorldSnapshot)=>void
   for(let i=0;i<5;i++)rod(scene,new THREE.Vector3(-4.8+i*.4,19.7,-4.8),new THREE.Vector3(-4.8+i*.4,19.7,-3.8),.018,palette.metal);
 
   function makeCat(id:CatId){
-    const root=new THREE.Group(),body=new THREE.Group();root.add(body);scene.add(root);const black=id==='godori',fur=black?palette.black:palette.orange;
-    ball(body,0,.51,0,.27,.29,.5,fur);ball(body,0,.54,.33,.25,.3,.25,black?fur:palette.cream);
+    const root=new THREE.Group(),body=new THREE.Group();root.add(body);scene.add(root);const black=id==='godori',fur=black?palette.black:0xc68b52;
+    // Bidori's broad orange shoulders and white bib follow the two surviving photos.
+    const white=0xeee9dd;
+    ball(body,0,.51,0,black?.27:.33,black?.29:.32,black?.5:.53,fur);
+    ball(body,0,.54,.33,black?.25:.285,.3,.25,fur);
+    if(!black){
+      ball(body,0,.5,.49,.205,.265,.115,white);
+      ball(body,-.045,.69,.47,.155,.16,.11,white);
+      ball(body,0,.3,.19,.22,.09,.28,white);
+    }
     const head=new THREE.Group();head.position.set(0,.84,.43);body.add(head);ball(head,0,0,0,.28,.25,.24,fur);
-    ball(head,0,-.12,.17,.19,.12,.12,black?0x424a44:palette.cream);
-    for(const x of [-.17,.17]){const ear=new THREE.Mesh(new THREE.ConeGeometry(.13,.3,3),mat(fur));ear.position.set(x,.23,-.015);ear.rotation.y=Math.PI;ear.rotation.z=x>0?-.15:.15;head.add(ear);const inner=new THREE.Mesh(new THREE.ConeGeometry(.075,.19,3),mat(black?0x886e66:0xc28b75));inner.position.set(x,.23,.038);inner.rotation.y=Math.PI;head.add(inner);}
+    if(!black)head.scale.set(1.14,1.03,1.06);
+    ball(head,0,-.12,.17,.19,.12,.12,black?0x424a44:white);
+    if(!black){
+      // A narrow, slightly uneven white blaze, rather than an all-white face.
+      ball(head,-.015,-.035,.229,.068,.105,.024,white);
+      ball(head,-.10,-.105,.204,.095,.076,.082,white);
+      ball(head,.10,-.105,.204,.095,.076,.082,white);
+      ball(head,0,-.19,.15,.13,.055,.095,white);
+      for(const x of [-.07,.035]){const stripe=ball(head,x,.17,.175,.018,.068,.016,0xab733f);stripe.rotation.z=x<0?-.2:.15;}
+      for(const side of [-1,1]){const stripe=ball(head,side*.237,.015,.11,.014,.045,.065,0xaf7946);stripe.rotation.z=side*.35;}
+    }
+    for(const x of [-.17,.17]){const ear=new THREE.Mesh(new THREE.ConeGeometry(.13,black?.3:.25,3),mat(fur));ear.position.set(x,.23,-.015);ear.rotation.y=Math.PI;ear.rotation.z=x>0?-.15:.15;head.add(ear);const inner=new THREE.Mesh(new THREE.ConeGeometry(.075,black?.19:.155,3),mat(black?0x886e66:0xc28b75));inner.position.set(x,.23,.038);inner.rotation.y=Math.PI;head.add(inner);}
     const eyes:THREE.Mesh[]=[];
     for(const x of [-.115,.115]){eyes.push(ball(head,x,.012,.21,.057,.058,.023,0xc2c17a));ball(head,x,.012,.232,.014,.044,.009,0x182523);ball(head,x-.013,.03,.238,.009,.01,.008,0xffffff);}
     ball(head,0,-.073,.281,.035,.022,.019,black?0x94786f:0xa86b63);
     for(const side of [-1,1])for(let i=0;i<3;i++)rod(head,new THREE.Vector3(side*.075,-.105,.27),new THREE.Vector3(side*.38,-.08-i*.035,.27),.003,0xd1cfb9);
-    const legs:THREE.Group[]=[];for(const x of [-.17,.17])for(const z of [-.29,.29]){const leg=new THREE.Group();leg.position.set(x,.44,z);body.add(leg);ball(leg,0,-.19,0,.09,.22,.095,fur);ball(leg,0,-.36,.045,.1,.07,.135,black?fur:palette.cream);legs.push(leg);}
+    const legs:THREE.Group[]=[];for(const x of [-.17,.17])for(const z of [-.29,.29]){const leg=new THREE.Group();leg.position.set(x,.44,z);body.add(leg);ball(leg,0,-.19,0,black?.09:.105,.22,.095,fur);if(!black&&z>0)ball(leg,0,-.285,.018,.106,.12,.098,white);ball(leg,0,-.36,.045,black?.1:.115,.07,.135,black?fur:white);legs.push(leg);}
     const tail=new THREE.Group();tail.position.set(0,.57,-.39);body.add(tail);
     if(black){rod(tail,new THREE.Vector3(0,0,0),new THREE.Vector3(0,.3,-.44),.065,fur);rod(tail,new THREE.Vector3(0,.3,-.44),new THREE.Vector3(.11,.44,-.49),.06,fur);ball(tail,.11,.44,-.49,.061,.061,.061,fur);}
-    else{ball(tail,0,.015,-.08,.14,.145,.19,fur);for(const z of [-.28,-.08,.12]){const stripe=box(body,0,.76,z,.41,.045,.072,0x9f602e);stripe.rotation.z=.1;}for(const x of [-.22,.22])for(const z of [-.2,.02])ball(body,x,.56,z,.044,.15,.043,0xa16632);}
+    else{ball(tail,0,.015,-.08,.14,.145,.19,fur);for(const z of [-.28,-.08,.12]){ball(body,0,.807-Math.abs(z)*.15,z,.2,.018,.038,0xb37b45);}for(const x of [-.312,.312])for(const z of [-.2,.02])ball(body,x,.55,z,.019,.115,.032,0xb37b45);}
     return {root,body,head,tail,legs,eyes};
   }
   const cats={godori:makeCat('godori'),bidori:makeCat('bidori')};
