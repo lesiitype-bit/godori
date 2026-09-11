@@ -1,5 +1,6 @@
+import { rememberedStep, newMemories, validMemories, openDoor, type RememberedLife } from './remembered-life.ts';
 import { ExperienceLearner, type Choice } from './learning.ts';
-import {streets,tiledBuildings,worldBounds,groundClear,visibleBetween} from './neighborhood.ts';
+import {streets,tiledBuildings,worldBounds,groundClear,visibleBetween,obstacles} from './neighborhood.ts';
 import {SpatialMemory} from './spatial-memory.ts';
 import {OutcomeMemory} from './outcomes.ts';
 export type Point = { x: number; y: number; z: number };
@@ -29,6 +30,10 @@ for(let x=0;x<5;x++) for(let z=0;z<4;z++) {
   const id=add(`r${x}${z}`,-4+x*2,15,-2+z*1.65,'roof');
   if(x>0) link(id,`r${x-1}${z}`); if(z>0) link(id,`r${x}${z-1}`);
 }
+add('window-godori',-3.9,15,-2.7,'roof');link('r00','window-godori');
+add('window-bidori',-3.1,15,-2.7,'roof');link('r10','window-bidori');
+add('room-door',-1.4,15,-2.85,'roof');link('r10','room-door');
+add('room-inside',-1.4,15,-3.7,'roof');link('room-door','room-inside');
 add('shelter-door',shelter.x,15,-2.9,'roof');link('r30','shelter-door');
 for(const [id,offset] of [['godori',-.31],['bidori',.31]] as const){add(`bed-${id}`,shelter.x+offset,15.08,shelter.z,'roof');link('shelter-door',`bed-${id}`);}
 for(let x=0;x<8;x++) { const id=add(`g${x}`,-13+x*3.2,0,7,'street'); if(x)link(id,`g${x-1}`); }
@@ -75,10 +80,23 @@ tiledHomes.forEach((home,i)=>{
   const ridge=add(`t${i}-ridge`,x+1.5,height+.8,z,'neighbor');link(eave,ridge);
   const ridgeOther=add(`t${i}-ridge-other`,x-1.5,height+.8,z,'neighbor');link(ridge,ridgeOther);
 });
+// Cats can travel along the sheltered edges of buildings and walls.
+const edgeNodes:Node[]=[];
+for(const [index,o] of obstacles.entries()){
+  const x0=o.x-o.width/2-.48,x1=o.x+o.width/2+.48,z0=o.z-o.depth/2-.48,z1=o.z+o.depth/2+.48;
+  const corners=[{x:x0,z:z0},{x:x1,z:z0},{x:x1,z:z1},{x:x0,z:z1},{x:x0,z:z0}];
+  for(let side=0;side<4;side++){const a=corners[side],b=corners[side+1],steps=Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/1.8);
+    for(let j=0;j<steps;j++){const p={x:a.x+(b.x-a.x)*j/steps,z:a.z+(b.z-a.z)*j/steps};if(!groundClear(p,p))continue;const id=add(`edge-${index}-${side}-${j}`,p.x,0,p.z,'street');edgeNodes.push(graph[id]);}}
+}
+const groundNodes=Object.values(graph).filter(n=>n.zone==='street');
+for(const a of edgeNodes){const near=groundNodes.filter(b=>a!==b&&distance(a,b)<5&&groundClear(a,b)).sort((a1,b1)=>distance(a,a1)-distance(a,b1));for(const b of near.slice(0,6))link(a.id,b.id);}
+const reachable=new Set<string>(['r22']),queue=['r22'];for(let i=0;i<queue.length;i++)for(const id of graph[queue[i]].links)if(!reachable.has(id)){reachable.add(id);queue.push(id);}
+for(const n of edgeNodes)if(!reachable.has(n.id))delete graph[n.id];
+for(const n of Object.values(graph))n.links=n.links.filter(id=>!!graph[id]);
 export function nearest(p:Point,zone?:Node['zone']):string {
   let best='',d=Infinity;for(const n of Object.values(graph)){if(zone && n.zone!==zone)continue;const dd=distance(p,n);if(dd<d){best=n.id;d=dd;}}return best;
 }
-export function path(from:string,to:string):string[] {
+export function path(from:string,to:string,catRoute=false):string[] {
   if(!Object.hasOwn(graph,from)||!Object.hasOwn(graph,to)||from===to)return [];
   // A* with a binary heap: Euclidean distance is admissible for these geometric edges.
   type Entry={id:string;cost:number;priority:number};
@@ -95,7 +113,7 @@ export function path(from:string,to:string):string[] {
 function actor(node:string,speed:number):Actor{return {position:{...graph[node]},node,route:[],speed,facing:0,moving:false};}
 export function routeTo(a:Actor,to:string){
   // Finish the current edge first, preserving the stair route when targets move.
-  const next=a.route[0];a.route=next?[next,...path(next,to)]:[...(distance(a.position,graph[a.node])>.001?[a.node]:[]),...path(a.node,to)];
+  const next=a.route[0];a.route=next?[next,...path(next,to,'id' in a)]:[...(distance(a.position,graph[a.node])>.001?[a.node]:[]),...path(a.node,to,'id' in a)];
 }
 function stopOnEdge(a:Actor){const next=a.route[0];if(next&&distance(a.position,graph[next])<distance(a.position,graph[a.node]))a.node=next;a.route=[];}
 export function advance(a:Actor,dt:number){
@@ -107,6 +125,9 @@ export function advance(a:Actor,dt:number){
   }
 }
 export class Simulation {
+  memories:RememberedLife=newMemories();
+  openDoor(){openDoor(this);}
+  setCold(cold:boolean){this.memories.cold=cold;this.message=cold?'찬 바람이 붑니다. 두 아이가 작은 집에서 온기를 찾습니다.':'포근한 날씨로 돌아왔습니다.';}
   learning:ExperienceLearner;
   memory=new SpatialMemory();
   outcomes=new OutcomeMemory();
@@ -121,7 +142,7 @@ export class Simulation {
   private thought=0;private seed=42;private initialSeed=42;
   constructor(learning=new ExperienceLearner(),seed=42){this.learning=learning;this.initialSeed=seed>>>0;this.reset('roof');}
   random(){this.seed=(1664525*this.seed+1013904223)>>>0;return this.seed/4294967296;}
-  exportSession(){return structuredClone({version:1,time:this.time,thought:this.thought,seed:this.seed,initialSeed:this.initialSeed,player:this.player,cats:this.cats,presence:this.presence,sitting:this.sitting,homeward:this.homeward,message:this.message,stimulusMemory:this.stimulusMemory,ownerMemory:this.ownerMemory,journal:this.journal,outcomes:this.outcomes.export()});}
+  exportSession(){return structuredClone({version:1,memories:this.memories,time:this.time,thought:this.thought,seed:this.seed,initialSeed:this.initialSeed,player:this.player,cats:this.cats,presence:this.presence,sitting:this.sitting,homeward:this.homeward,message:this.message,stimulusMemory:this.stimulusMemory,ownerMemory:this.ownerMemory,journal:this.journal,outcomes:this.outcomes.export()});}
   restoreSession(data:unknown):boolean{
     // Validate a complete candidate before touching live state. Old/invalid records remain recoverable.
     if(!data||typeof data!=='object')return false;
@@ -151,11 +172,14 @@ export class Simulation {
     if(s.stimulusMemory){for(const id of ['godori','bidori'] as const){const entries=s.stimulusMemory[id];if(!entries||typeof entries!=='object'||Object.keys(entries).length>stimuli.length)return false;for(const [key,v] of Object.entries(entries))if(!stimuli.some(o=>o.id===key)||!v||!Number.isInteger(v.count)||v.count<1||v.count>100000||!finite(v.last)||v.last<0||v.last>s.time)return false;}}
     if(s.ownerMemory){if(typeof s.ownerMemory!=='object')return false;for(const [id,m] of Object.entries(s.ownerMemory)){if(!['godori','bidori'].includes(id)||!m||!Object.hasOwn(graph,m.node)||!finite(m.last)||m.last<0||m.last>s.time||!['seen','heard'].includes(m.source)||!finite(m.searchUntil)||m.searchUntil<0)return false;}}
     if(s.journal!==undefined&&(!Array.isArray(s.journal)||s.journal.length>80||s.journal.some(e=>!e||!finite(e.time)||e.time<0||e.time>s.time||!['godori','bidori'].includes(e.cat)||typeof e.text!=='string'||e.text.length>120)))return false;
+    if(s.memories!==undefined&&!validMemories(s.memories))return false;
     const outcomes=new OutcomeMemory();if(s.outcomes!==undefined&&!outcomes.restore(s.outcomes,s.time))return false;this.outcomes=outcomes;
+    this.memories=structuredClone(s.memories??newMemories());
     this.journal=structuredClone(s.journal??[]);this.ownerMemory=structuredClone(s.ownerMemory??{});this.stimulusMemory=structuredClone(s.stimulusMemory??{godori:{},bidori:{}});
     const clean=structuredClone(s);this.time=clean.time;this.thought=clean.thought;this.seed=clean.seed;this.initialSeed=clean.initialSeed;this.player=clean.player;this.cats=clean.cats;this.presence=clean.presence;this.sitting=clean.sitting;this.homeward=clean.homeward;this.message=clean.message;this.learning.clearDecisions();return true;
   }
   reset(mode:'roof'|'street'){
+    this.memories=newMemories();
     this.outcomes.pending={};
     this.seed=this.initialSeed;this.time=0;this.thought=0;this.sitting=false;this.homeward=false;this.presence='outside';this.learning.clearDecisions();this.stimulusMemory={godori:{},bidori:{}};this.ownerMemory={};this.journal=[];
     this.player=actor(mode==='roof'?'r22':'g5',2.8);
@@ -177,7 +201,7 @@ export class Simulation {
   }
   canSeeOwner(c:CatState){return this.presence==='outside'&&distance(c.position,this.player.position)<24&&visibleBetween({...c.position,y:c.position.y+.7},{...this.player.position,y:this.player.position.y+1.5});}
   rememberOwner(id:CatId,source:'seen'|'heard'){this.ownerMemory[id]={node:this.player.route[0]??this.player.node,last:this.time,source,searchUntil:0};}
-  call(id:CatId){if(this.presence!=='outside'){this.message='밖으로 나온 뒤 두 아이를 불러보세요.';return;}const cat=this.cats[id];this.outcomes.cancel(id);this.rememberOwner(id,'heard');cat.follow=true;cat.lap=false;cat.restInBox=false;cat.micro='none';cat.nextMicro=this.time+4+this.random()*5;cat.followUntil=this.time+55+this.random()*45;cat.wait=.25+this.random()*.8;cat.status='부르는 소리에 귀 기울이는 중';this.message=`${id==='godori'?'고도리':'비도리'}야, 여기 있어.`;}
+  call(id:CatId){if(this.presence!=='outside'){this.message='밖으로 나온 뒤 두 아이를 불러보세요.';return;}const cat=this.cats[id];if(['indoors','exit-request','enter'].includes(this.memories.cats[id].mode)){this.message='문을 열어주면 밖으로 나올 수 있어요.';return;}this.memories.cats[id].mode='none';this.outcomes.cancel(id);this.rememberOwner(id,'heard');cat.follow=true;cat.lap=false;cat.restInBox=false;cat.micro='none';cat.nextMicro=this.time+4+this.random()*5;cat.followUntil=this.time+55+this.random()*45;cat.wait=.25+this.random()*.8;cat.status='부르는 소리에 귀 기울이는 중';this.message=`${id==='godori'?'고도리':'비도리'}야, 여기 있어.`;}
   move(to:string){if(this.presence!=='outside'||!graph[to]||graph[to].zone==='neighbor'||graph[to].zone==='wall')return;this.sitting=false;this.homeward=false;routeTo(this.player,to);this.message='천천히 걸어갑니다. 이름을 부르면 두 아이가 따라옵니다.';}
   home(){if(this.presence!=='outside')return;this.sitting=false;this.homeward=true;this.call('godori');this.call('bidori');routeTo(this.player,'r22');this.message='두 아이를 부르고, 계단으로 함께 집에 돌아갑니다.';}
   sit(){if(this.presence!=='outside'||this.player.route.length||graph[this.player.node].zone!=='roof'){this.message='옥상에 도착한 뒤, 멈춰서 앉을 수 있어요.';return;}this.sitting=!this.sitting;this.message=this.sitting?'가만히 앉아 두 아이를 기다립니다.':'자리에서 일어났습니다.';}
@@ -236,6 +260,7 @@ export class Simulation {
     for(const c of Object.values(this.cats)){
       if(c.follow&&c.resource){c.resource=null;c.consuming=false;}
       this.updateLife(c,dt);
+      if(rememberedStep(this,c,dt))continue;
       c.wait-=dt;
       const close=c.id==='godori'?2.1:.65;
       if(c.follow&&(this.homeward||this.canSeeOwner(c))&&!this.player.moving&&graph[c.node].zone!=='stairs'&&Math.abs(c.position.y-this.player.position.y)<.05&&distance(c.position,this.player.position)<=close){stopOnEdge(c);}
@@ -247,7 +272,7 @@ export class Simulation {
     if(this.thought>0)return;this.thought=.35;
     for(const c of Object.values(this.cats)){
       const seesOwner=this.canSeeOwner(c);if(seesOwner)this.rememberOwner(c.id,'seen');
-      if(c.micro!=='none')continue;
+      if(this.memories.cats[c.id].mode!=='none'||c.micro!=='none')continue;
       c.lap=false;if(c.wait>0)continue;
       const d=distance(c.position,this.player.position);
       if(c.resource)continue;
@@ -284,13 +309,13 @@ export class Simulation {
         this.outcomes.begin(c.id,action,c,this.time);
         if(action==='rest'){if(zone==='roof'){c.restInBox=true;routeTo(c,`bed-${c.id}`);c.wait=c.route.length?0:12;c.status=c.route.length?'스티로폼 집으로 가는 중':'스티로폼 집 안에서 쉬는 중';}else{c.wait=7+this.random()*5;c.status='잠시 쉬는 중';}continue;}
         const destinationZone=action==='explore'?zone:action;
-        const candidates=Object.values(graph).filter(n=>n.zone===destinationZone&&n.id!==c.node&&!n.id.startsWith('bed-')&&n.id!=='shelter-door');
+        const candidates=Object.values(graph).filter(n=>n.zone===destinationZone&&n.id!==c.node&&!n.id.startsWith('bed-')&&n.id!=='shelter-door'&&!n.id.startsWith('window-')&&!n.id.startsWith('room-'));
         const fresh=candidates.filter(n=>!c.recent.includes(n.id));const pool=fresh.length?fresh:candidates;
         if(pool.length){
           // Curious cats favor new places; tired cats take shorter, familiar outings.
           const weights=pool.map(n=>{
             const novelty=this.memory.novelty(c.id,n.id),familiar=this.memory.visits[c.id][n.id]?1:0;
-            return (.25+novelty*(.5+c.curiosity)+(1-c.energy)*familiar)/Math.pow(1+distance(c.position,n)/12,.7+(1-c.energy));
+            return (n.id.startsWith('edge-')?3:1)*(.25+novelty*(.5+c.curiosity)+(1-c.energy)*familiar)/Math.pow(1+distance(c.position,n)/12,.7+(1-c.energy));
           });
           let pick=this.random()*weights.reduce((sum,w)=>sum+w,0),index=0;while(index<weights.length-1&&pick>=weights[index])pick-=weights[index++];
           const target=pool[index].id;c.recent.push(target);if(c.recent.length>4)c.recent.shift();routeTo(c,target);c.wait=0;c.status=destinationZone==='street'?'골목으로 산책하는 중':destinationZone==='neighbor'?'담장을 거쳐 지붕으로 가는 중':c.id==='godori'?'궁금한 곳을 살펴보는 중':'옥상으로 돌아오는 중';
