@@ -14,7 +14,7 @@ export function openDoor(s:Simulation){
     if(m.mode==='window'&&!c.route.length){begin(s,c,'enter',30);routeTo(c,'room-inside');c.status='열린 문으로 들어오는 중';count++;}
     else if(m.mode==='exit-request'){begin(s,c,'exit',30);routeTo(c,'room-door');c.status='문이 열려 다시 옥상으로 나가는 중';count++;}
   }
-  s.message=count?'문을 열어 두 아이가 원하는 쪽으로 오가게 합니다.':'아직 문 앞에서 기다리는 아이는 없어요.';
+  s.message=count?'고양이가 지나가도록 문을 열어줍니다. 지나간 뒤에는 다시 닫습니다.':'아직 문 앞에서 기다리는 아이는 없어요.';
 }
 export function rememberedStep(s:Simulation,c:CatState,dt:number):boolean{
   const m=s.memories.cats[c.id],other=s.cats[c.id==='godori'?'bidori':'godori'];
@@ -29,6 +29,8 @@ export function rememberedStep(s:Simulation,c:CatState,dt:number):boolean{
       const duration=20;for(const cat of [c,other]){begin(s,cat,'play-approach',duration);routeTo(cat,c.node);cat.facing=Math.atan2((cat===c?other:c).position.x-cat.position.x,(cat===c?other:c).position.z-cat.position.z);cat.status='서로 장난치려고 가까이 다가가는 중';}
     }else return false;
   }
+  c.hunger=Math.min(1,c.hunger+dt*.0008);c.thirst=Math.min(1,c.thirst+dt*.0009);
+  c.energy=Math.max(0,Math.min(1,c.energy+dt*(c.route.length?-.006:.001)));if(c.route.length)c.gait+=dt*c.speed*2.7;
   c.micro='none';c.lap=false;c.follow=false;c.moving=false;c.nextMicro=s.time+10;
   if(m.mode==='rub-approach'||m.mode==='rub'){
     if(s.presence!=='outside'||s.player.route.length||s.sitting||(m.mode==='rub-approach'&&s.time>=m.until)){finish(s,c);return true;}
@@ -49,8 +51,9 @@ export function rememberedStep(s:Simulation,c:CatState,dt:number):boolean{
     advance(c,dt);if(!c.route.length){c.facing=Math.PI;c.status=Math.floor(s.time)%7<2?'창가에서 야옹, 들여보내 달라는 중':'창가에서 주인이 문을 열어주길 기다리는 중';s.message=c.id==='godori'?'고도리가 창가에서 들여보내 달라고 합니다.':'비도리가 창가에서 들여보내 달라고 합니다.';}
     if(s.presence!=='inside'||s.time>=m.until||Math.max(c.hunger,c.thirst)>.7)finish(s,c);
   }else if(m.mode==='enter'||m.mode==='exit'){
-    advance(c,dt);if(!c.route.length){if(m.mode==='enter'){m.mode='indoors';m.until=s.time+30+s.random()*60;c.status='집 안에서 잠시 머무는 중';s.record(c.id,'문을 열어주자 집 안으로 들어왔습니다.');}else{finish(s,c);c.status='다시 옥상으로 나온 중';s.record(c.id,'문을 열어주자 다시 밖으로 나왔습니다.');}}
+    advance(c,dt);if(!c.route.length){if(m.mode==='enter'){m.mode='indoors';m.until=s.time+30+s.random()*60;c.status='문이 닫힌 집 안에서 잠시 머무는 중';s.record(c.id,'문을 열어주자 집 안으로 들어왔습니다.');}else{finish(s,c);c.status='다시 옥상으로 나온 중';s.message='고양이가 밖으로 나왔습니다. 문을 다시 닫았습니다.';s.record(c.id,'문을 열어주자 다시 밖으로 나왔습니다.');}}
   }else if(m.mode==='indoors'||m.mode==='exit-request'){
+    c.status=m.mode==='indoors'?'문이 닫힌 집 안에서 잠시 머무는 중':'집 안에서 야옹, 다시 나가고 싶어 하는 중';
     // Indoor food and water are assumed available; the interior itself is not modeled.
     c.hunger=Math.max(0,c.hunger-dt*.002);c.thirst=Math.max(0,c.thirst-dt*.002);c.energy=Math.min(1,c.energy+dt*.005);
     if(s.time>=m.until){m.mode='exit-request';c.status='집 안에서 야옹, 다시 나가고 싶어 하는 중';s.message='집 안의 고양이가 다시 내보내 달라고 합니다.';}

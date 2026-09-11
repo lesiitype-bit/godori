@@ -189,7 +189,7 @@ export class Simulation {
   leave(where:'inside'|'school'){
     this.presence=where;this.sitting=false;this.homeward=false;
     routeTo(this.player,where==='inside'?'r10':'g7');
-    for(const c of Object.values(this.cats)){this.outcomes.cancel(c.id);c.follow=false;c.lap=false;if(!c.restInBox){c.wait=0;c.status='동네를 둘러보러 가는 중';}}
+    for(const c of Object.values(this.cats)){this.outcomes.cancel(c.id);c.follow=false;c.lap=false;if(this.memories.cats[c.id].mode!=='none')continue;if(!c.restInBox){c.wait=0;c.status='동네를 둘러보러 가는 중';}}
     this.message=where==='inside'?'당신은 집 안으로. 두 아이는 각자 동네를 돌아다닙니다.':'당신은 학교로. 두 아이의 하루는 동네에서 이어집니다.';
   }
   returnOutside(where:'roof'|'street'){
@@ -259,8 +259,8 @@ export class Simulation {
     this.time+=dt;this.memory.clock+=dt;advance(this.player,dt);this.thought-=dt;
     for(const c of Object.values(this.cats)){
       if(c.follow&&c.resource){c.resource=null;c.consuming=false;}
-      this.updateLife(c,dt);
       if(rememberedStep(this,c,dt))continue;
+      this.updateLife(c,dt);
       c.wait-=dt;
       const close=c.id==='godori'?2.1:.65;
       if(c.follow&&(this.homeward||this.canSeeOwner(c))&&!this.player.moving&&graph[c.node].zone!=='stairs'&&Math.abs(c.position.y-this.player.position.y)<.05&&distance(c.position,this.player.position)<=close){stopOnEdge(c);}

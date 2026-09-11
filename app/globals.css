@@ -52,3 +52,5 @@
   .controls{width:min(480px,calc(100% - 16px))}
   .scene-tools{left:auto;width:280px;max-height:45dvh}
 }
+
+.event-line:has(.door-response){display:inline-flex;align-items:center;gap:6px;white-space:normal}.door-response{flex-shrink:0;border:0;border-radius:12px;padding:7px 10px;background:#344e3b;color:#fff;font:inherit;min-height:32px}
