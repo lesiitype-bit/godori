@@ -8,6 +8,9 @@ export type Node = Point & { id: string; zone: 'roof' | 'street' | 'stairs' | 'n
 export type CatId = 'godori' | 'bidori';
 export type Actor = { position: Point; node: string; route: string[]; speed: number; facing: number; moving: boolean };
 export type MicroAction='none'|'sniff'|'look'|'groom'|'stretch'|'doze'|'play';
+export type CatMood='content'|'curious'|'hungry'|'thirsty'|'sleepy'|'playful'|'affectionate'|'alert'|'chilly';
+export const catMoods:CatMood[]=['content','curious','hungry','thirsty','sleepy','playful','affectionate','alert','chilly'];
+export const moodLabels:Record<CatMood,string>={content:'편안함',curious:'호기심',hungry:'출출함',thirsty:'목마름',sleepy:'나른함',playful:'신남',affectionate:'다정함',alert:'살핌',chilly:'추위'};
 export const resources=[{id:'food-west',kind:'food',node:'r01'},{id:'food-east',kind:'food',node:'r41'},{id:'water-west',kind:'water',node:'r03'},{id:'water-east',kind:'water',node:'r43'}] as const;
 export type ResourceId=typeof resources[number]['id'];
 export const stimuli=[{id:'roof-shoes',node:'r11',kind:'scent',label:'구두 냄새를 살펴보는 중'},{id:'roof-paper',node:'r21',kind:'play',label:'종이 뭉치에 앞발을 뻗는 중'},{id:'alley-leaves',node:'g1',kind:'play',label:'골목의 마른 잎에 장난치는 중'},{id:'tile-pot',node:'t0-ground',kind:'scent',label:'화분 주변 냄새를 맡는 중'},{id:'west-crate',node:'t1-ground',kind:'scent',label:'나무 상자 냄새를 살펴보는 중'},{id:'south-paper',node:'t2-ground',kind:'play',label:'바람에 흔들리는 종이를 살피는 중'}] as const;
@@ -15,8 +18,8 @@ type StimulusMemory=Record<CatId,Record<string,{count:number;last:number}>>;
 type OwnerMemory={node:string;last:number;source:'seen'|'heard';searchUntil:number};
 export type LifeEvent={time:number;cat:CatId;text:string};
 export type CatState = Actor & { id: CatId; follow: boolean; wait: number; status: string; lap: boolean; restInBox:boolean;
-  energy:number;curiosity:number;social:number;hunger:number;thirst:number;resource:ResourceId|null;consuming:boolean;meals:number;drinks:number;micro:MicroAction;microEnd:number;nextMicro:number;resumeStatus:string;attentionYaw:number;gait:number;followUntil:number;recent:string[] };
-function life(random:()=>number){return {energy:.65+random()*.3,curiosity:.3+random()*.6,social:.4+random()*.4,hunger:.15,thirst:.12,resource:null as ResourceId|null,consuming:false,meals:0,drinks:0,micro:'none' as MicroAction,microEnd:0,nextMicro:2+random()*6,resumeStatus:'',attentionYaw:0,gait:random()*6,followUntil:45+random()*35,recent:[] as string[]};}
+  energy:number;curiosity:number;social:number;hunger:number;thirst:number;resource:ResourceId|null;consuming:boolean;meals:number;drinks:number;micro:MicroAction;microEnd:number;nextMicro:number;resumeStatus:string;attentionYaw:number;gait:number;followUntil:number;recent:string[];mood:CatMood;reason:string };
+function life(random:()=>number){return {energy:.65+random()*.3,curiosity:.3+random()*.6,social:.4+random()*.4,hunger:.15,thirst:.12,resource:null as ResourceId|null,consuming:false,meals:0,drinks:0,micro:'none' as MicroAction,microEnd:0,nextMicro:2+random()*6,resumeStatus:'',attentionYaw:0,gait:random()*6,followUntil:45+random()*35,recent:[] as string[],mood:'content' as CatMood,reason:''};}
 export const distance = (a: Point, b: Point) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 export const graph: Record<string, Node> = {};
 export const jumpEdges:Record<string,number>={};
@@ -142,6 +145,32 @@ export class Simulation {
   private thought=0;private seed=42;private initialSeed=42;
   constructor(learning=new ExperienceLearner(),seed=42){this.learning=learning;this.initialSeed=seed>>>0;this.reset('roof');}
   random(){this.seed=(1664525*this.seed+1013904223)>>>0;return this.seed/4294967296;}
+  // Emotion is derived from lived state each tick, never from the owner's ratings.
+  refreshMood(c:CatState){
+    const m=this.memories.cats[c.id];let mood:CatMood;
+    if(m.mode==='warm'||m.mode==='rub'||m.mode==='rub-approach'||m.mode==='greet'||m.mode==='cuddle')mood='affectionate';
+    else if(m.mode==='wrestle'||m.mode==='play-approach')mood='playful';
+    else if(m.mode==='window'||m.mode==='exit-request')mood='alert';
+    else if(this.memories.cold)mood='chilly';
+    else if(c.lap)mood='affectionate';
+    else if(c.micro==='play')mood='playful';
+    else if(c.thirst>.62)mood='thirsty';
+    else if(c.hunger>.62)mood='hungry';
+    else if(c.micro==='doze'||c.energy<.28)mood='sleepy';
+    else if(c.micro==='sniff'||c.micro==='look'||c.curiosity>.62)mood='curious';
+    else if(c.micro==='groom'||c.micro==='stretch')mood='content';
+    else mood='content';
+    c.mood=mood;
+  }
+  explainChoice(c:CatState,action:Choice,d:number){
+    if(action==='rest')return c.energy<.35?'눈꺼풀이 무거워 푹 쉬고 싶습니다':'조용히 몸을 추스르고 싶습니다';
+    if(action==='explore')return c.curiosity>.55?'새로운 냄새가 궁금해 주변을 더 살펴봅니다':'근처를 천천히 둘러봅니다';
+    if(action==='street')return c.curiosity>.5?'골목의 낯선 냄새가 궁금합니다':'오랜만에 골목 산책이 생각납니다';
+    if(action==='neighbor')return '이웃 지붕 너머가 궁금합니다';
+    if(action==='roof')return c.energy<.5?'익숙한 옥상에서 쉬고 싶습니다':'옥상에 두고 온 것이 마음에 걸립니다';
+    if(d<4&&c.social>.5)return '다른 아이 곁이 그리워 발길이 돌아갑니다';
+    return '그냥 발길이 이쪽으로 향합니다';
+  }
   exportSession(){return structuredClone({version:1,memories:this.memories,time:this.time,thought:this.thought,seed:this.seed,initialSeed:this.initialSeed,player:this.player,cats:this.cats,presence:this.presence,sitting:this.sitting,homeward:this.homeward,message:this.message,stimulusMemory:this.stimulusMemory,ownerMemory:this.ownerMemory,journal:this.journal,outcomes:this.outcomes.export()});}
   restoreSession(data:unknown):boolean{
     // Validate a complete candidate before touching live state. Old/invalid records remain recoverable.
@@ -166,6 +195,9 @@ export class Simulation {
       if(!['wait','microEnd','nextMicro','attentionYaw','gait','followUntil','meals','drinks'].every(k=>finite(c[k as keyof CatState])))return false;
       if(!['follow','lap','restInBox','consuming'].every(k=>typeof c[k as keyof CatState]==='boolean'))return false;
       if(!['none','sniff','look','groom','stretch','doze','play'].includes(c.micro)||![c.status,c.resumeStatus].every(v=>typeof v==='string'&&v.length<500)||!Array.isArray(c.recent)||c.recent.length>4||!c.recent.every(n=>Object.hasOwn(graph,n)))return false;
+      const mood:unknown=(c as unknown as {mood?:unknown}).mood,reason:unknown=(c as unknown as {reason?:unknown}).reason;
+      if(mood!==undefined&&(typeof mood!=='string'||!catMoods.includes(mood as CatMood)))return false;
+      if(reason!==undefined&&(typeof reason!=='string'||reason.length>160))return false;
       if(c.resource!==null&&!resources.some(r=>r.id===c.resource))return false;
     }
     if(s.cats.godori.resource&&s.cats.godori.resource===s.cats.bidori.resource)return false;
@@ -176,14 +208,17 @@ export class Simulation {
     const outcomes=new OutcomeMemory();if(s.outcomes!==undefined&&!outcomes.restore(s.outcomes,s.time))return false;this.outcomes=outcomes;
     this.memories=structuredClone(s.memories??newMemories());
     this.journal=structuredClone(s.journal??[]);this.ownerMemory=structuredClone(s.ownerMemory??{});this.stimulusMemory=structuredClone(s.stimulusMemory??{godori:{},bidori:{}});
-    const clean=structuredClone(s);this.time=clean.time;this.thought=clean.thought;this.seed=clean.seed;this.initialSeed=clean.initialSeed;this.player=clean.player;this.cats=clean.cats;this.presence=clean.presence;this.sitting=clean.sitting;this.homeward=clean.homeward;this.message=clean.message;this.learning.clearDecisions();return true;
+    const clean=structuredClone(s);
+    // Older saves predate mood/reason; fill calm defaults without rejecting the living record.
+    for(const id of ['godori','bidori'] as const){const c=clean.cats[id] as unknown as {mood?:CatMood;reason?:string};if(c.mood===undefined)c.mood='content';if(c.reason===undefined)c.reason='';}
+    this.time=clean.time;this.thought=clean.thought;this.seed=clean.seed;this.initialSeed=clean.initialSeed;this.player=clean.player;this.cats=clean.cats;this.presence=clean.presence;this.sitting=clean.sitting;this.homeward=clean.homeward;this.message=clean.message;this.learning.clearDecisions();return true;
   }
   reset(mode:'roof'|'street'){
     this.memories=newMemories();
     this.outcomes.pending={};
     this.seed=this.initialSeed;this.time=0;this.thought=0;this.sitting=false;this.homeward=false;this.presence='outside';this.learning.clearDecisions();this.stimulusMemory={godori:{},bidori:{}};this.ownerMemory={};this.journal=[];
     this.player=actor(mode==='roof'?'r22':'g5',2.8);
-    this.cats={godori:{...actor(mode==='roof'?'r02':'n1',3.2),...life(()=>this.random()),id:'godori',follow:false,wait:3,status:'주변을 살피는 중',lap:false,restInBox:false},bidori:{...actor(mode==='roof'?'r32':'n3',3.4),...life(()=>this.random()),id:'bidori',follow:mode==='roof',wait:1,status:'곁에 머무는 중',lap:false,restInBox:false}};
+    this.cats={godori:{...actor(mode==='roof'?'r02':'n1',3.2),...life(()=>this.random()),id:'godori',follow:false,wait:3,status:'주변을 살피는 중',lap:false,restInBox:false,reason:'옥상 구석구석이 궁금합니다'},bidori:{...actor(mode==='roof'?'r32':'n3',3.4),...life(()=>this.random()),id:'bidori',follow:mode==='roof',wait:1,status:'곁에 머무는 중',lap:false,restInBox:false,reason:'당신 곁이 편안합니다'}};
     this.message=mode==='roof'?'옥상 바닥을 눌러 걷거나, 두 아이의 이름을 불러보세요.':'학교에서 돌아오는 길. 옆집 지붕에 두 아이가 있습니다.';
   }
   leave(where:'inside'|'school'){
@@ -201,7 +236,7 @@ export class Simulation {
   }
   canSeeOwner(c:CatState){return this.presence==='outside'&&distance(c.position,this.player.position)<24&&visibleBetween({...c.position,y:c.position.y+.7},{...this.player.position,y:this.player.position.y+1.5});}
   rememberOwner(id:CatId,source:'seen'|'heard'){this.ownerMemory[id]={node:this.player.route[0]??this.player.node,last:this.time,source,searchUntil:0};}
-  call(id:CatId){if(this.presence!=='outside'){this.message='밖으로 나온 뒤 두 아이를 불러보세요.';return;}const cat=this.cats[id];if(['indoors','exit-request','enter'].includes(this.memories.cats[id].mode)){this.message='문을 열어주면 밖으로 나올 수 있어요.';return;}this.memories.cats[id].mode='none';this.outcomes.cancel(id);this.rememberOwner(id,'heard');cat.follow=true;cat.lap=false;cat.restInBox=false;cat.micro='none';cat.nextMicro=this.time+4+this.random()*5;cat.followUntil=this.time+55+this.random()*45;cat.wait=.25+this.random()*.8;cat.status='부르는 소리에 귀 기울이는 중';this.message=`${id==='godori'?'고도리':'비도리'}야, 여기 있어.`;}
+  call(id:CatId){if(this.presence!=='outside'){this.message='밖으로 나온 뒤 두 아이를 불러보세요.';return;}const cat=this.cats[id];if(['indoors','exit-request','enter'].includes(this.memories.cats[id].mode)){this.message='문을 열어주면 밖으로 나올 수 있어요.';return;}this.memories.cats[id].mode='none';this.outcomes.cancel(id);this.rememberOwner(id,'heard');cat.follow=true;cat.lap=false;cat.restInBox=false;cat.micro='none';cat.nextMicro=this.time+4+this.random()*5;cat.followUntil=this.time+55+this.random()*45;cat.wait=.25+this.random()*.8;cat.status='부르는 소리에 귀 기울이는 중';cat.reason='부르는 목소리가 들려 달려갑니다';this.message=`${id==='godori'?'고도리':'비도리'}야, 여기 있어.`;}
   move(to:string){if(this.presence!=='outside'||!graph[to]||graph[to].zone==='neighbor'||graph[to].zone==='wall')return;this.sitting=false;this.homeward=false;routeTo(this.player,to);this.message='천천히 걸어갑니다. 이름을 부르면 두 아이가 따라옵니다.';}
   home(){if(this.presence!=='outside')return;this.sitting=false;this.homeward=true;this.call('godori');this.call('bidori');routeTo(this.player,'r22');this.message='두 아이를 부르고, 계단으로 함께 집에 돌아갑니다.';}
   sit(){if(this.presence!=='outside'||this.player.route.length||graph[this.player.node].zone!=='roof'){this.message='옥상에 도착한 뒤, 멈춰서 앉을 수 있어요.';return;}this.sitting=!this.sitting;this.message=this.sitting?'가만히 앉아 두 아이를 기다립니다.':'자리에서 일어났습니다.';}
@@ -211,8 +246,8 @@ export class Simulation {
     for(const c of Object.values(this.cats)){
       if(distance(c.position,this.player.position)>5||!this.canSeeOwner(c)||c.resource||graph[c.node].zone==='stairs'||graph[c.node].zone==='wall'||(c.route[0]&&jumpEdges[`${c.node}>${c.route[0]}`]))continue;
       responses++;this.outcomes.cancel(c.id);this.player.facing=Math.atan2(c.position.x-this.player.position.x,c.position.z-this.player.position.z);
-      if(c.id==='bidori'){this.call(c.id);this.record(c.id,'내민 손을 보고 주인 곁으로 다가오기 시작했습니다.');}
-      else{c.micro='look';c.microEnd=this.time+3;c.nextMicro=this.time+8;c.resumeStatus=c.status;c.status='조금 떨어져 내민 손을 바라보는 중';c.facing=Math.atan2(this.player.position.x-c.position.x,this.player.position.z-c.position.z);c.attentionYaw=0;this.record(c.id,'조금 떨어진 자리에서 내민 손을 바라봤습니다.');}
+      if(c.id==='bidori'){this.call(c.id);c.reason='내민 손이 반가워 다가갑니다';this.record(c.id,'내민 손을 보고 주인 곁으로 다가오기 시작했습니다.');}
+      else{c.micro='look';c.microEnd=this.time+3;c.nextMicro=this.time+8;c.resumeStatus=c.status;c.status='조금 떨어져 내민 손을 바라보는 중';c.reason='내민 손이 궁금하지만 거리를 둡니다';c.facing=Math.atan2(this.player.position.x-c.position.x,this.player.position.z-c.position.z);c.attentionYaw=0;this.record(c.id,'조금 떨어진 자리에서 내민 손을 바라봤습니다.');}
     }
     this.message=responses?'조용히 손을 내밉니다. 두 아이가 편한 거리에서 반응하도록 기다립니다.':'손을 내밀고 기다립니다. 가까이에서 보고 있는 아이는 아직 없어요.';return true;
   }
@@ -221,9 +256,9 @@ export class Simulation {
     c.hunger=clamp(c.hunger+dt*.0008);c.thirst=clamp(c.thirst+dt*(c.moving?.0012:.0009));
     if(c.resource){const resource=resources.find(r=>r.id===c.resource)!;
       if(!c.route.length&&distance(c.position,graph[resource.node])<.12){
-        c.consuming=true;c.facing=0;c.moving=false;c.status=resource.kind==='food'?'밥그릇 앞에서 먹는 중':'고개를 숙여 물을 마시는 중';
+        c.consuming=true;c.facing=0;c.moving=false;c.status=resource.kind==='food'?'밥그릇 앞에서 먹는 중':'고개를 숙여 물을 마시는 중';c.reason=resource.kind==='food'?'익숙한 밥그릇이라 마음이 놓입니다':'시원한 물이 목을 적십니다';
         const need=resource.kind==='food'?'hunger':'thirst';c[need]=clamp(c[need]-dt*.045);
-        if(c[need]<=.12){this.record(c.id,resource.kind==='food'?'옥상에서 밥을 먹었습니다.':'옥상에서 물을 마셨습니다.');if(resource.kind==='food'){c.meals++;c.energy=clamp(c.energy+.08);}else c.drinks++;c.resource=null;c.consuming=false;c.wait=3;c.nextMicro=this.time+2;c.status='배를 채우고 잠시 쉬는 중';}
+        if(c[need]<=.12){this.record(c.id,resource.kind==='food'?'옥상에서 밥을 먹었습니다.':'옥상에서 물을 마셨습니다.');if(resource.kind==='food'){c.meals++;c.energy=clamp(c.energy+.08);}else c.drinks++;c.resource=null;c.consuming=false;c.wait=3;c.nextMicro=this.time+2;c.status='배를 채우고 잠시 쉬는 중';c.reason=resource.kind==='food'?'배가 불러 기분이 좋습니다':'목이 시원해졌습니다';}
       }
     }
     const resting=c.restInBox&&!c.route.length||c.micro==='doze'||c.lap;
@@ -233,8 +268,9 @@ export class Simulation {
     c.social=clamp(c.social+dt*(c.lap?-.0025:c.follow&&!c.moving&&distance(c.position,this.player.position)<3?-.0015:this.presence==='outside'?.003:.001));
     const targetSpeed=(c.id==='godori'?3.2:3.4)*(.58+.35*c.energy+.16*c.curiosity);
     c.speed+=(targetSpeed-c.speed)*Math.min(1,dt*2);c.gait+=c.moving?dt*c.speed*2.7:0;
+    this.refreshMood(c);
     if(c.micro!=='none'&&this.time>=c.microEnd){c.micro='none';c.status=c.resumeStatus;}
-    if(c.follow&&!this.homeward&&!this.player.moving&&this.time>c.followUntil){c.follow=false;c.lap=false;c.wait=.5;c.nextMicro=this.time+1;c.status='다시 주변에 관심을 갖는 중';}
+    if(c.follow&&!this.homeward&&!this.player.moving&&this.time>c.followUntil){c.follow=false;c.lap=false;c.wait=.5;c.nextMicro=this.time+1;c.status='다시 주변에 관심을 갖는 중';c.reason='당신 곁에 있다 보니 다시 주변이 궁금해집니다';}
     const freshNearby=stimuli.some(o=>distance(c.position,graph[o.node])<1.2&&this.stimulusInterest(c.id,o.id)>.85);
     if(c.resource||c.micro!=='none'||this.time<c.nextMicro&&!freshNearby)return;
     c.nextMicro=this.time+4+this.random()*10;
@@ -244,14 +280,20 @@ export class Simulation {
     const target=nearby.sort((a,b)=>this.stimulusInterest(c.id,b.id)-this.stimulusInterest(c.id,a.id))[0];
     if(target&&c.energy>.25&&this.random()<this.stimulusInterest(c.id,target.id)*(.5+c.curiosity*.4)){
       const previous=this.stimulusMemory[c.id][target.id];this.stimulusMemory[c.id][target.id]={count:Math.min(100000,(previous?.count??0)+1),last:this.time};
-      c.micro=target.kind==='play'?'play':'sniff';c.microEnd=this.time+2+this.random()*3;c.resumeStatus=c.status;c.status=target.label;this.record(c.id,target.label);c.facing=Math.atan2(graph[target.node].x+.5-c.position.x,graph[target.node].z+.35-c.position.z);c.curiosity=Math.max(0,c.curiosity-.07);return;
+      c.micro=target.kind==='play'?'play':'sniff';c.microEnd=this.time+2+this.random()*3;c.resumeStatus=c.status;c.status=target.label;c.reason=target.kind==='play'?'바람에 흔들리는 움직임이 눈에 밟힙니다':'코끝에 궁금한 냄새가 스칩니다';this.record(c.id,target.label);c.facing=Math.atan2(graph[target.node].x+.5-c.position.x,graph[target.node].z+.35-c.position.z);c.curiosity=Math.max(0,c.curiosity-.07);return;
     }
     const other=this.cats[c.id==='godori'?'bidori':'godori'];
     const options:MicroAction[]=c.energy<.28?['doze','stretch','groom']:['sniff','look','groom','stretch',c.id==='godori'?'sniff':'look'];
-    if(distance(c.position,other.position)<2.5&&zone==='roof'&&c.energy>.45)options.push('play');
+    const otherNear=distance(c.position,other.position)<2.5;
+    // On the rooftop cats also pounce at butterflies and drifting leaves; the 3D scene steers a butterfly over to them.
+    if(zone==='roof'&&c.energy>.45)options.push('play');
+    if(zone==='roof'&&c.energy>.45&&c.curiosity>.4)options.push('play');
+    if(otherNear&&zone==='roof'&&c.energy>.45)options.push('play');
     c.micro=options[Math.floor(this.random()*options.length)];c.microEnd=this.time+(c.micro==='groom'?3+this.random()*3:c.micro==='doze'?8+this.random()*8:1.2+this.random()*2);
     c.resumeStatus=c.status;c.attentionYaw=(this.random()-.5)*1.6;
-    c.status={sniff:'멈춰서 냄새를 맡는 중',look:'귀를 기울이며 둘러보는 중',groom:'앞발과 털을 고르는 중',stretch:'기지개를 켜는 중',doze:'잠깐 졸고 있는 중',play:'다른 아이에게 장난을 거는 중',none:''}[c.micro];
+    const playingWithOther=c.micro==='play'&&otherNear;
+    c.status={sniff:'멈춰서 냄새를 맡는 중',look:'귀를 기울이며 둘러보는 중',groom:'앞발과 털을 고르는 중',stretch:'기지개를 켜는 중',doze:'잠깐 졸고 있는 중',play:playingWithOther?'다른 아이에게 장난을 거는 중':'나비를 쫓아 앞발을 뻗는 중',none:''}[c.micro];
+    c.reason={sniff:'어딘가 궁금한 냄새가 납니다',look:'무슨 소리인지 귀를 세웁니다',groom:'털이 조금 헝클어졌습니다',stretch:'몸이 뻣뻣해 기지개를 켭니다',doze:'나른해서 잠깐 눈을 붙입니다',play:playingWithOther?'다른 아이와 한바탕 놀고 싶습니다':'나풀거리는 나비가 눈에 밟힙니다',none:c.reason}[c.micro];
     if(c.micro==='play')c.facing=Math.atan2(other.position.x-c.position.x,other.position.z-c.position.z);
   }
   stimulusInterest(cat:CatId,id:string){const m=this.stimulusMemory[cat][id];return m?Math.min(1,1/(1+m.count*.9)+Math.max(0,this.time-m.last)/600):1;}
@@ -259,7 +301,7 @@ export class Simulation {
     this.time+=dt;this.memory.clock+=dt;advance(this.player,dt);this.thought-=dt;
     for(const c of Object.values(this.cats)){
       if(c.follow&&c.resource){c.resource=null;c.consuming=false;}
-      if(rememberedStep(this,c,dt))continue;
+      if(rememberedStep(this,c,dt)){this.refreshMood(c);continue;}
       this.updateLife(c,dt);
       c.wait-=dt;
       const close=c.id==='godori'?2.1:.65;
@@ -267,7 +309,8 @@ export class Simulation {
       const wasTravelling=c.route.length>0;
       if(c.micro==='none')advance(c,dt);else c.moving=false;
       if(distance(c.position,graph[c.node])<.08&&graph[c.node].zone!=='stairs')this.memory.arrive(c.id,c.node);
-      if(wasTravelling&&!c.route.length&&!c.follow){c.wait=c.restInBox?12+this.random()*6:2+this.random()*4;if(c.restInBox){c.status='스티로폼 집 안에서 쉬는 중';this.record(c.id,'스티로폼 집에 들어가 쉬기 시작했습니다.');}}
+      if(wasTravelling&&!c.route.length&&!c.follow){c.wait=c.restInBox?12+this.random()*6:2+this.random()*4;if(c.restInBox){c.status='스티로폼 집 안에서 쉬는 중';c.reason='작은 집 안이 가장 포근합니다';this.record(c.id,'스티로폼 집에 들어가 쉬기 시작했습니다.');}}
+      this.refreshMood(c);
     }
     if(this.thought>0)return;this.thought=.35;
     for(const c of Object.values(this.cats)){
@@ -280,34 +323,35 @@ export class Simulation {
         const kind=c.thirst>c.hunger?'water':'food';
         const available=resources.filter(r=>r.kind===kind&&!Object.values(this.cats).some(other=>other.id!==c.id&&other.resource===r.id));
         available.sort((a,b)=>distance(c.position,graph[a.node])-distance(c.position,graph[b.node]));
-        if(available.length){this.outcomes.cancel(c.id);c.resource=available[0].id;c.restInBox=false;c.micro='none';routeTo(c,available[0].node);c.wait=0;c.status=kind==='food'?'익숙한 밥그릇을 찾아 집으로 가는 중':'물그릇을 찾아 집으로 가는 중';continue;}
+        if(available.length){this.outcomes.cancel(c.id);c.resource=available[0].id;c.restInBox=false;c.micro='none';routeTo(c,available[0].node);c.wait=0;c.status=kind==='food'?'익숙한 밥그릇을 찾아 집으로 가는 중':'물그릇을 찾아 집으로 가는 중';c.reason=kind==='food'?'배가 고파 익숙한 밥그릇이 그립습니다':'목이 말라 물그릇을 찾습니다';continue;}
       }
       if(c.follow){
         if(!this.homeward&&!seesOwner){
           const memory=this.ownerMemory[c.id];
-          if(!memory||this.time-memory.last>120){c.follow=false;c.wait=1;c.status='주변을 둘러보며 다시 산책하는 중';continue;}
-          if(distance(c.position,graph[memory.node])>.2){routeTo(c,memory.node);c.status=memory.source==='heard'?'목소리가 들렸던 곳으로 가는 중':'마지막으로 보았던 곳을 찾는 중';}
-          else{c.route=[];if(!memory.searchUntil)memory.searchUntil=this.time+6;c.status='주인이 있던 곳에서 둘러보는 중';c.facing+=.35;if(this.time>=memory.searchUntil){c.follow=false;c.wait=1;c.status='주변을 둘러보며 다시 산책하는 중';}}
+          if(!memory||this.time-memory.last>120){c.follow=false;c.wait=1;c.status='주변을 둘러보며 다시 산책하는 중';c.reason='당신의 기척이 멀어져 다시 주변을 봅니다';continue;}
+          if(distance(c.position,graph[memory.node])>.2){routeTo(c,memory.node);c.status=memory.source==='heard'?'목소리가 들렸던 곳으로 가는 중':'마지막으로 보았던 곳을 찾는 중';c.reason='방금까지 그곳에 당신이 있었습니다';}
+          else{c.route=[];if(!memory.searchUntil)memory.searchUntil=this.time+6;c.status='주인이 있던 곳에서 둘러보는 중';c.reason='분명 이 근처에 있었는데 하고 둘러봅니다';c.facing+=.35;if(this.time>=memory.searchUntil){c.follow=false;c.wait=1;c.status='주변을 둘러보며 다시 산책하는 중';c.reason='찾지 못해 발길을 돌립니다';}}
           continue;
         }
         const close=c.id==='godori'?2.1:.65;
-        if(d>close){const dest=this.player.route[0]??this.player.node;routeTo(c,dest);c.status=graph[c.node].zone==='stairs'?'계단을 따라오는 중':'당신을 따라오는 중';}
+        if(d>close){const dest=this.player.route[0]??this.player.node;routeTo(c,dest);c.status=graph[c.node].zone==='stairs'?'계단을 따라오는 중':'당신을 따라오는 중';c.reason='당신 곁에 있고 싶어 뒤따라갑니다';}
         else if(!this.player.moving){stopOnEdge(c);
           // A stopped actor remains attached to its current traversable edge endpoint.
           // stopOnEdge retains the endpoint of the actual traversed edge.
-          if(c.id==='bidori'&&this.sitting){c.lap=true;c.status='무릎 위에서 쉬는 중';this.message='비도리는 무릎에, 고도리는 가까운 곳에 머뭅니다.';}
-          else c.status=c.id==='godori'?'조금 떨어져 함께 쉬는 중':'당신 곁에 머무는 중';
+          if(c.id==='bidori'&&this.sitting){c.lap=true;c.status='무릎 위에서 쉬는 중';c.reason='무릎이 세상에서 제일 포근합니다';this.message='비도리는 무릎에, 고도리는 가까운 곳에 머뭅니다.';}
+          else{const reasons=c.id==='godori'?'곁에 있되 팔 길이만큼은 떨어져 있습니다':'당신 곁이 편안합니다';c.status=c.id==='godori'?'조금 떨어져 함께 쉬는 중':'당신 곁에 머무는 중';c.reason=reasons;}
         }
       }else if(!c.route.length){
         this.outcomes.finish(c.id,c,this.time);
         const zone=graph[c.node].zone;
         c.restInBox=false;
         const preferred:Choice=c.energy<.35?'rest':this.presence==='outside'?(zone==='stairs'||zone==='wall'?'neighbor':'explore'):zone==='roof'?'street':zone==='street'?(this.random()<.5?'neighbor':'roof'):'roof';
-        if(seesOwner&&d<(c.id==='bidori'?12:4)&&c.social>(c.id==='bidori'?.35:.7)&&this.random()<(c.id==='bidori'?.75:.2)){c.follow=true;c.followUntil=this.time+(c.id==='bidori'?90+this.random()*90:30+this.random()*30);c.status='스스로 당신에게 다가오는 중';continue;}
+        if(seesOwner&&d<(c.id==='bidori'?12:4)&&c.social>(c.id==='bidori'?.35:.7)&&this.random()<(c.id==='bidori'?.75:.2)){c.follow=true;c.followUntil=this.time+(c.id==='bidori'?90+this.random()*90:30+this.random()*30);c.status='스스로 당신에게 다가오는 중';c.reason=c.id==='bidori'?'당신이 보이면 곁에 가고 싶어집니다':'당신 곁에서 조용히 있고 싶습니다';continue;}
         const allowed:Choice[]=['rest','explore',...(['street','neighbor','roof'] as Choice[]).filter(a=>a!==zone)];
         const action=this.learning.choose(c.id,{presence:this.presence,zone,near:d<3&&this.presence==='outside',sitting:this.sitting},allowed,preferred,()=>this.random(),{temperature:.5+.35*c.curiosity,bias:{rest:(.55-c.energy)*3+this.outcomes.bias(c.id,'rest'),explore:c.curiosity*.65+this.outcomes.bias(c.id,'explore'),street:(this.presence==='outside'?.05:.65)+this.outcomes.bias(c.id,'street'),neighbor:c.curiosity*.35+this.outcomes.bias(c.id,'neighbor'),roof:(c.energy<.3?.6:0)+this.outcomes.bias(c.id,'roof')}});
+        const why=this.explainChoice(c,action,d);this.learning.annotate(c.id,why);c.reason=why;
         this.outcomes.begin(c.id,action,c,this.time);
-        if(action==='rest'){if(zone==='roof'){c.restInBox=true;routeTo(c,`bed-${c.id}`);c.wait=c.route.length?0:12;c.status=c.route.length?'스티로폼 집으로 가는 중':'스티로폼 집 안에서 쉬는 중';}else{c.wait=7+this.random()*5;c.status='잠시 쉬는 중';}continue;}
+        if(action==='rest'){if(zone==='roof'){c.restInBox=true;routeTo(c,`bed-${c.id}`);c.wait=c.route.length?0:12;c.status=c.route.length?'스티로폼 집으로 가는 중':'스티로폼 집 안에서 쉬는 중';c.reason=c.route.length?'작은 스티로폼 집이 그립습니다':why;}else{c.wait=7+this.random()*5;c.status='잠시 쉬는 중';c.reason=why;}continue;}
         const destinationZone=action==='explore'?zone:action;
         const candidates=Object.values(graph).filter(n=>n.zone===destinationZone&&n.id!==c.node&&!n.id.startsWith('bed-')&&n.id!=='shelter-door'&&!n.id.startsWith('window-')&&!n.id.startsWith('room-'));
         const fresh=candidates.filter(n=>!c.recent.includes(n.id));const pool=fresh.length?fresh:candidates;

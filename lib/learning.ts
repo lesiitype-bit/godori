@@ -6,7 +6,7 @@ export const choiceLabels: Record<Choice,string> = {street:'골목으로 산책�
 export const choices: Choice[]=['street','neighbor','roof','explore','rest'];
 export type Context = {presence:'outside'|'inside'|'school';zone:'roof'|'street'|'neighbor'|'stairs'|'wall';near:boolean;sitting:boolean};
 export type Episode = {id:number;cat:LearnerCat;action:Choice;features:number[];context:string;reward:1|-1};
-export type DecisionView = {id:number;cat:LearnerCat;action:Choice;label:string;context:string;references:{context:string;label:string;reward:number;weight:number}[];rated:boolean};
+export type DecisionView = {id:number;cat:LearnerCat;action:Choice;label:string;context:string;references:{context:string;label:string;reward:number;weight:number}[];rated:boolean;reason?:string};
 type Decision=DecisionView & {features:number[];prior:number};
 type CatModel={weights:Record<Choice,number[]>;episodes:Episode[];count:number};
 export type LearningData={version:1;nextId:number;models:Record<LearnerCat,CatModel>};
@@ -23,6 +23,9 @@ export class ExperienceLearner {
   private nextId=1;
   private pending=new Map<number,Decision>();
   latest:Partial<Record<LearnerCat,DecisionView>>={};
+  // A short human-readable reason for the latest choice. It is only shown to the owner,
+  // is not exported, and does not take part in scoring or stored learning data.
+  annotate(cat:LearnerCat,reason:string){const d=this.latest[cat];if(d)d.reason=reason;}
   count(cat:LearnerCat){return this.models[cat].count;}
   // Q/K are situation vectors. V is the user's signed rating. No projection matrix is trained.
   attend(cat:LearnerCat,x:number[],action:Choice){
